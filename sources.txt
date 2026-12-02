@@ -3,3 +3,4 @@ https://raw.githubusercontent.com/V2RayRoot/V2RayConfig/refs/heads/main/Config/v
 https://raw.githubusercontent.com/MatinGhanbari/v2ray-configs/main/subscriptions/v2ray/super-sub.txt
 https://raw.githubusercontent.com/hamedp-71/hp/refs/heads/main/hp.txt
 https://raw.githubusercontent.com/iboxz/free-v2ray-collector/main/main/mix.txt
+https://raw.githubusercontent.com/0xRadikal/Free-v2ray-Configs/main/verified/configs_base64.txt

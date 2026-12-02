@@ -204,6 +204,30 @@ def speed_batch(items, base_port):
     proc.terminate(); proc.wait(); shutil.rmtree(d)
     return res
 
+def resilience(ob):
+    """0 = REALITY, 1 = TLS over ws/grpc/httpupgrade/xhttp (CDN-style), 2 = other TLS, None = weak (no TLS, plain ss)."""
+    st = ob.get('streamSettings') or {}
+    sec, net = st.get('security'), st.get('network', 'tcp')
+    if ob.get('protocol') == 'shadowsocks': return None
+    if sec == 'reality': return 0
+    if sec == 'tls': return 1 if net in ('ws', 'grpc', 'httpupgrade', 'xhttp', 'http') else 2
+    return None
+
+def server_of(ob):
+    st = ob.get('settings', {})
+    srv = (st.get('vnext') or st.get('servers') or [{}])[0]
+    return str(srv.get('address', '')).lower()
+
+def tag_uri(uri, tag):
+    proto = uri.split('://')[0]
+    if proto == 'vmess':
+        try:
+            jj = json.loads(b64d(uri[8:].split('#')[0])); jj['ps'] = tag
+            return 'vmess://' + base64.b64encode(json.dumps(jj, ensure_ascii=False).encode()).decode()
+        except Exception:
+            return uri
+    return uri.split('#')[0] + '#' + urllib.parse.quote(tag)
+
 def main():
     out = sys.argv[sys.argv.index('--out') + 1] if '--out' in sys.argv else os.path.join(HERE, 'out')
     srcf = sys.argv[sys.argv.index('--sources') + 1] if '--sources' in sys.argv else os.path.join(HERE, 'sources.txt')
@@ -232,26 +256,40 @@ def main():
         batch = [(j, uniq[j][1]) for j in range(i, min(i + B, len(uniq)))]
         results.update(test_batch(batch, 20000))
         print(f'tested {min(i+B, len(uniq))}/{len(uniq)}  working so far {len(results)}', flush=True)
-    alive = sorted(results.items(), key=lambda x: x[1])[:250]
+    by_ping = sorted(results.items(), key=lambda x: x[1])
+    # speed-test the resilient ones first, then the fastest-ping rest (capped to keep the run short)
+    res_first = [x for x in by_ping if resilience(uniq[x[0]][1]) is not None][:200]
+    rest = [x for x in by_ping if x not in res_first][:max(0, 300 - len(res_first))]
+    alive = res_first + rest
     speeds = {}
     if alive:
         speeds = speed_batch([(j, uniq[j][1]) for j, _ in alive], 40000)
         print(f'speed-tested {len(alive)}  downloaded ok {len(speeds)}', flush=True)
-    # fastest download first; ones that pinged but could not download go last, by ping
-    good = sorted(alive, key=lambda x: (0, -speeds[x[0]]) if x[0] in speeds else (1, x[1]))
+    def spd_key(x):
+        return (0, -speeds[x[0]]) if x[0] in speeds else (1, x[1])
+    # sub.txt: everything alive, fastest download first
+    good = sorted(by_ping, key=spd_key)
     lines = []
     for rank, (j, ms) in enumerate(good, 1):
-        uri = uniq[j][0]
-        proto = uri.split('://')[0]
-        tag = f'{rank:03d} {proto} ' + (f'{speeds[j]}Mbps ' if j in speeds else '') + f'{ms}ms'
-        if proto == 'vmess':
-            try:
-                jj = json.loads(b64d(uri[8:].split('#')[0])); jj['ps'] = tag
-                uri = 'vmess://' + base64.b64encode(json.dumps(jj, ensure_ascii=False).encode()).decode()
-            except Exception: pass
-        else:
-            uri = uri.split('#')[0] + '#' + urllib.parse.quote(tag)
-        lines.append(uri)
+        uri = uniq[j][0]; proto = uri.split('://')[0]
+        lines.append(tag_uri(uri, f'{rank:03d} {proto} ' + (f'{speeds[j]}Mbps ' if j in speeds else '') + f'{ms}ms'))
+    # iran.txt: only filter-resistant protocols, one per server, must have downloaded, top 50
+    names = {0: 'reality', 1: 'cdn-tls', 2: 'tls'}
+    cand = [x for x in good if x[0] in speeds and resilience(uniq[x[0]][1]) is not None]
+    cand.sort(key=lambda x: (resilience(uniq[x[0]][1]), -speeds[x[0]]))
+    seen_srv, iran, per = set(), [], {0: 0, 1: 0, 2: 0}
+    cap = {0: 30, 1: 20, 2: 10}  # mix types so one blocked protocol doesn't kill the whole list
+    for j, ms in cand:
+        srv, k = server_of(uniq[j][1]), resilience(uniq[j][1])
+        if srv in seen_srv or per[k] >= cap[k]: continue
+        seen_srv.add(srv); per[k] += 1
+        iran.append((j, ms))
+    iran = iran[:50]
+    iran_lines = [tag_uri(uniq[j][0], f'{r:02d} {names[resilience(uniq[j][1])]} {speeds[j]}Mbps {ms}ms') for r, (j, ms) in enumerate(iran, 1)]
+    if len(iran_lines) >= 5:
+        body = '\n'.join(iran_lines) + '\n'
+        open(os.path.join(out, 'iran_plain.txt'), 'w').write(body)
+        open(os.path.join(out, 'iran.txt'), 'w').write(base64.b64encode(body.encode()).decode())
     allp = '\n'.join(u for u, _ in uniq) + '\n'
     open(os.path.join(out, 'all.txt'), 'w').write(allp)
     open(os.path.join(out, 'all_base64.txt'), 'w').write(base64.b64encode(allp.encode()).decode())
@@ -259,7 +297,7 @@ def main():
         body = '\n'.join(lines) + '\n'
         open(os.path.join(out, 'healthy.txt'), 'w').write(body)
         open(os.path.join(out, 'sub.txt'), 'w').write(base64.b64encode(body.encode()).decode())
-    json.dump({'time_utc': time.strftime('%Y-%m-%d %H:%M', time.gmtime()), 'total': len(raw), 'unique': len(seen), 'testable': len(uniq), 'working': len(lines), 'speed_ok': len(speeds)}, open(os.path.join(out, 'stats.json'), 'w'), indent=1)
+    json.dump({'time_utc': time.strftime('%Y-%m-%d %H:%M', time.gmtime()), 'total': len(raw), 'unique': len(seen), 'testable': len(uniq), 'working': len(lines), 'speed_ok': len(speeds), 'iran': len(iran_lines)}, open(os.path.join(out, 'stats.json'), 'w'), indent=1)
     print(f'WORKING {len(lines)}')
 
 if __name__ == '__main__':
