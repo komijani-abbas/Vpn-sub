@@ -173,6 +173,37 @@ def test_batch(items, base_port):
     shutil.rmtree(d)
     return res
 
+SPEED_URL = 'https://speed.cloudflare.com/__down?bytes=8000000'
+
+def speed_batch(items, base_port):
+    """items: list of (idx, outbound). Download through each, a few at a time. Returns {idx: Mbps}."""
+    inb, outb, rules = [], [], []
+    for n, (idx, ob) in enumerate(items):
+        o = json.loads(json.dumps(ob)); o['tag'] = f'o{idx}'
+        outb.append(o)
+        inb.append({'tag': f'i{idx}', 'listen': '127.0.0.1', 'port': base_port + n, 'protocol': 'socks', 'settings': {'udp': False}})
+        rules.append({'type': 'field', 'inboundTag': [f'i{idx}'], 'outboundTag': f'o{idx}'})
+    cfg = {'log': {'loglevel': 'none'}, 'inbounds': inb, 'outbounds': outb, 'routing': {'rules': rules}}
+    d = tempfile.mkdtemp(); path = os.path.join(d, 'c.json'); json.dump(cfg, open(path, 'w'))
+    proc = subprocess.Popen([XRAY, 'run', '-c', path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(2)
+    def one(n_idx):
+        n, idx = n_idx
+        r = subprocess.run(['curl', '-s', '-o', '/dev/null', '-w', '%{http_code} %{size_download} %{time_total}', '--max-time', '12', '--socks5-hostname', f'127.0.0.1:{base_port+n}', SPEED_URL], capture_output=True, text=True)
+        try:
+            code, size, t = r.stdout.split(); size, t = float(size), float(t)
+            if size >= 200000 and t > 0:  # need at least 200 KB to judge
+                return idx, round(size * 8 / t / 1e6, 1)
+        except Exception:
+            pass
+        return idx, None
+    res = {}
+    with concurrent.futures.ThreadPoolExecutor(6) as ex:  # few at a time so runner bandwidth isn't shared too thin
+        for idx, mb in ex.map(one, [(n, idx) for n, (idx, _) in enumerate(items)]):
+            if mb is not None: res[idx] = mb
+    proc.terminate(); proc.wait(); shutil.rmtree(d)
+    return res
+
 def main():
     out = sys.argv[sys.argv.index('--out') + 1] if '--out' in sys.argv else os.path.join(HERE, 'out')
     srcf = sys.argv[sys.argv.index('--sources') + 1] if '--sources' in sys.argv else os.path.join(HERE, 'sources.txt')
@@ -201,18 +232,25 @@ def main():
         batch = [(j, uniq[j][1]) for j in range(i, min(i + B, len(uniq)))]
         results.update(test_batch(batch, 20000))
         print(f'tested {min(i+B, len(uniq))}/{len(uniq)}  working so far {len(results)}', flush=True)
-    good = sorted(results.items(), key=lambda x: x[1])
+    alive = sorted(results.items(), key=lambda x: x[1])[:250]
+    speeds = {}
+    if alive:
+        speeds = speed_batch([(j, uniq[j][1]) for j, _ in alive], 40000)
+        print(f'speed-tested {len(alive)}  downloaded ok {len(speeds)}', flush=True)
+    # fastest download first; ones that pinged but could not download go last, by ping
+    good = sorted(alive, key=lambda x: (0, -speeds[x[0]]) if x[0] in speeds else (1, x[1]))
     lines = []
     for rank, (j, ms) in enumerate(good, 1):
         uri = uniq[j][0]
         proto = uri.split('://')[0]
+        tag = f'{rank:03d} {proto} ' + (f'{speeds[j]}Mbps ' if j in speeds else '') + f'{ms}ms'
         if proto == 'vmess':
             try:
-                jj = json.loads(b64d(uri[8:].split('#')[0])); jj['ps'] = f'{rank:03d} {proto} {ms}ms'
+                jj = json.loads(b64d(uri[8:].split('#')[0])); jj['ps'] = tag
                 uri = 'vmess://' + base64.b64encode(json.dumps(jj, ensure_ascii=False).encode()).decode()
             except Exception: pass
         else:
-            uri = uri.split('#')[0] + '#' + urllib.parse.quote(f'{rank:03d} {proto} {ms}ms')
+            uri = uri.split('#')[0] + '#' + urllib.parse.quote(tag)
         lines.append(uri)
     allp = '\n'.join(u for u, _ in uniq) + '\n'
     open(os.path.join(out, 'all.txt'), 'w').write(allp)
@@ -221,7 +259,7 @@ def main():
         body = '\n'.join(lines) + '\n'
         open(os.path.join(out, 'healthy.txt'), 'w').write(body)
         open(os.path.join(out, 'sub.txt'), 'w').write(base64.b64encode(body.encode()).decode())
-    json.dump({'time_utc': time.strftime('%Y-%m-%d %H:%M', time.gmtime()), 'total': len(raw), 'unique': len(seen), 'testable': len(uniq), 'working': len(lines)}, open(os.path.join(out, 'stats.json'), 'w'), indent=1)
+    json.dump({'time_utc': time.strftime('%Y-%m-%d %H:%M', time.gmtime()), 'total': len(raw), 'unique': len(seen), 'testable': len(uniq), 'working': len(lines), 'speed_ok': len(speeds)}, open(os.path.join(out, 'stats.json'), 'w'), indent=1)
     print(f'WORKING {len(lines)}')
 
 if __name__ == '__main__':
