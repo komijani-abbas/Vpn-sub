@@ -1,0 +1,228 @@
+#!/usr/bin/env python3
+"""Fetch V2Ray subscription links, dedupe configs, test them with xray, write clean subs.
+Usage: clean.py [--sources sources.txt] [--out out_dir]
+"""
+import base64, json, re, os, sys, subprocess, time, socket, urllib.parse, urllib.request, concurrent.futures, tempfile, shutil
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+XRAY = os.environ.get('XRAY', os.path.join(HERE, 'xray'))
+SCHEMES = ('vless://', 'vmess://', 'trojan://', 'ss://')
+URI_RE = re.compile(r'(?:vless|vmess|trojan|ss|ssr|hysteria2|hy2|tuic)://[^\s<>"\']+')
+
+def b64d(s):
+    s = s.strip().replace('-', '+').replace('_', '/')
+    s += '=' * (-len(s) % 4)
+    return base64.b64decode(s).decode('utf-8', 'ignore')
+
+def extract(text):
+    uris = URI_RE.findall(text)
+    if len(uris) < 3:
+        try:
+            dec = b64d(re.sub(r'\s+', '', text))
+            uris = URI_RE.findall(dec) or uris
+        except Exception:
+            pass
+    return uris
+
+def q(params, k, d=''):
+    v = params.get(k, [d])[0]
+    return v
+
+def parse(uri):
+    """Return (key, outbound_dict or None, name)."""
+    scheme = uri.split('://', 1)[0].lower()
+    if scheme == 'vmess':
+        try:
+            j = json.loads(b64d(uri[8:].split('#')[0]))
+        except Exception:
+            return None
+        name = j.get('ps', '')
+        add, port, uid = str(j.get('add', '')), int(str(j.get('port', 0)) or 0), j.get('id', '')
+        net = j.get('net', 'tcp') or 'tcp'
+        key = ('vmess', add.lower(), port, uid, net, j.get('path', ''), j.get('host', ''), j.get('tls', ''), j.get('sni', ''), j.get('type', ''))
+        stream = build_stream(net, j.get('tls', ''), {'path': j.get('path', ''), 'host': j.get('host', ''), 'sni': j.get('sni', ''), 'fp': j.get('fp', ''), 'alpn': j.get('alpn', ''), 'serviceName': j.get('path', ''), 'headerType': j.get('type', '')})
+        ob = {'protocol': 'vmess', 'settings': {'vnext': [{'address': add, 'port': port, 'users': [{'id': uid, 'alterId': int(j.get('aid', 0) or 0), 'security': j.get('scy', 'auto') or 'auto'}]}]}, 'streamSettings': stream}
+        return key, ob, name
+    try:
+        u = urllib.parse.urlsplit(uri)
+    except Exception:
+        return None
+    name = urllib.parse.unquote(u.fragment)
+    params = urllib.parse.parse_qs(u.query)
+    try:
+        host, port = u.hostname or '', u.port or 0
+    except ValueError:
+        return None
+    if not host or not port:
+        if scheme == 'ss':
+            # ss://base64(method:pass@host:port)
+            try:
+                dec = b64d(uri[5:].split('#')[0].split('?')[0])
+                m = re.match(r'(.+?):(.+)@(.+):(\d+)$', dec)
+                method, pw, host, port = m.group(1), m.group(2), m.group(3), int(m.group(4))
+                key = ('ss', host.lower(), port, method, pw)
+                return key, {'protocol': 'shadowsocks', 'settings': {'servers': [{'address': host, 'port': port, 'method': method, 'password': pw}]}}, name
+            except Exception:
+                return None
+        return None
+    norm_q = tuple(sorted((k, tuple(v)) for k, v in params.items() if k not in ('spx',)))
+    if scheme == 'ss':
+        try:
+            ui = urllib.parse.unquote(u.username or '')
+            dec = b64d(ui) if ':' not in ui else ui
+            method, pw = dec.split(':', 1)
+        except Exception:
+            return None
+        key = ('ss', host.lower(), port, method, pw)
+        if 'plugin' in params:
+            return key, None, name
+        return key, {'protocol': 'shadowsocks', 'settings': {'servers': [{'address': host, 'port': port, 'method': method, 'password': pw}]}}, name
+    user = urllib.parse.unquote(u.username or '')
+    key = (scheme, host.lower(), port, user, norm_q)
+    net = q(params, 'type', 'tcp')
+    sec = q(params, 'security', 'tls' if scheme == 'trojan' else 'none')
+    p = {k: q(params, k) for k in ('path', 'host', 'sni', 'fp', 'alpn', 'pbk', 'sid', 'serviceName', 'headerType', 'mode')}
+    stream = build_stream(net, sec, p)
+    if scheme == 'vless':
+        ob = {'protocol': 'vless', 'settings': {'vnext': [{'address': host, 'port': port, 'users': [{'id': user, 'encryption': q(params, 'encryption', 'none') or 'none', 'flow': q(params, 'flow')}]}]}, 'streamSettings': stream}
+    elif scheme == 'trojan':
+        ob = {'protocol': 'trojan', 'settings': {'servers': [{'address': host, 'port': port, 'password': user}]}, 'streamSettings': stream}
+    else:
+        return key, None, name
+    return key, ob, name
+
+def build_stream(net, sec, p):
+    net = {'h2': 'http', 'websocket': 'ws'}.get(net, net) or 'tcp'
+    s = {'network': net}
+    if net == 'ws':
+        s['wsSettings'] = {'path': p.get('path') or '/', 'headers': {'Host': p.get('host', '')} if p.get('host') else {}}
+    elif net == 'grpc':
+        s['grpcSettings'] = {'serviceName': p.get('serviceName') or p.get('path', '')}
+    elif net in ('httpupgrade',):
+        s['httpupgradeSettings'] = {'path': p.get('path') or '/', 'host': p.get('host', '')}
+    elif net in ('xhttp', 'splithttp'):
+        s['network'] = 'xhttp'
+        s['xhttpSettings'] = {'path': p.get('path') or '/', 'host': p.get('host', ''), 'mode': p.get('mode') or 'auto'}
+    elif net == 'http':
+        s['httpSettings'] = {'path': p.get('path') or '/', 'host': [p['host']] if p.get('host') else []}
+    elif net == 'tcp' and p.get('headerType') == 'http':
+        s['tcpSettings'] = {'header': {'type': 'http', 'request': {'path': [p.get('path') or '/'], 'headers': {'Host': [p.get('host', '')]}}}}
+    if sec == 'tls':
+        t = {'serverName': p.get('sni') or p.get('host', ''), 'allowInsecure': True}
+        if p.get('fp'): t['fingerprint'] = p['fp']
+        if p.get('alpn'): t['alpn'] = p['alpn'].split(',')
+        s['security'] = 'tls'; s['tlsSettings'] = t
+    elif sec == 'reality':
+        s['security'] = 'reality'
+        s['realitySettings'] = {'serverName': p.get('sni', ''), 'fingerprint': p.get('fp') or 'chrome', 'publicKey': p.get('pbk', ''), 'shortId': p.get('sid', '')}
+    return s
+
+def egress_outbound():
+    """This VM can only reach the internet through an HTTP CONNECT proxy; chain through it if set."""
+    pu = os.environ.get('HTTPS_PROXY') or os.environ.get('https_proxy')
+    if not pu: return None
+    u = urllib.parse.urlsplit(pu)
+    srv = {'address': socket.getaddrinfo(u.hostname, None, socket.AF_INET6)[0][4][0] if u.hostname and not u.hostname[0].isdigit() else u.hostname, 'port': u.port or 3128}
+    if u.username:
+        srv['users'] = [{'user': urllib.parse.unquote(u.username), 'pass': urllib.parse.unquote(u.password or '')}]
+    return {'tag': 'egress', 'protocol': 'http', 'settings': {'servers': [srv]}}
+
+def test_batch(items, base_port):
+    """items: list of (idx, outbound). Returns {idx: latency_ms}."""
+    inb, outb, rules = [], [], []
+    eg = None
+    if eg: outb.append(eg)
+    for n, (idx, ob) in enumerate(items):
+        tag = f'o{idx}'
+        o = json.loads(json.dumps(ob)); o['tag'] = tag
+        if eg:
+            o.setdefault('streamSettings', {}).setdefault('sockopt', {})['dialerProxy'] = 'egress'
+        outb.append(o)
+        inb.append({'tag': f'i{idx}', 'listen': '127.0.0.1', 'port': base_port + n, 'protocol': 'socks', 'settings': {'udp': False}})
+        rules.append({'type': 'field', 'inboundTag': [f'i{idx}'], 'outboundTag': tag})
+    cfg = {'log': {'loglevel': 'none'}, 'inbounds': inb, 'outbounds': outb, 'routing': {'rules': rules}}
+    d = tempfile.mkdtemp()
+    path = os.path.join(d, 'c.json')
+    json.dump(cfg, open(path, 'w'))
+    if subprocess.run([XRAY, 'run', '-test', '-c', path], capture_output=True).returncode != 0:
+        shutil.rmtree(d)
+        if len(items) == 1:
+            return {}
+        mid = len(items) // 2
+        r = test_batch(items[:mid], base_port); r.update(test_batch(items[mid:], base_port + mid)); return r
+    proc = subprocess.Popen([XRAY, 'run', '-c', path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(2)
+    res = {}
+    def one(n_idx):
+        n, idx = n_idx
+        best = None
+        for _ in range(2):
+            r = subprocess.run(['curl', '-s', '-o', '/dev/null', '-w', '%{http_code} %{time_total}', '--max-time', '8', '--socks5-hostname', f'127.0.0.1:{base_port+n}', 'https://www.gstatic.com/generate_204'], capture_output=True, text=True)
+            try:
+                code, t = r.stdout.split()
+                if code == '204':
+                    ms = int(float(t) * 1000); best = ms if best is None else min(best, ms)
+            except Exception:
+                pass
+            if best is None: break
+        return idx, best
+    with concurrent.futures.ThreadPoolExecutor(64) as ex:
+        for idx, ms in ex.map(one, [(n, idx) for n, (idx, _) in enumerate(items)]):
+            if ms is not None: res[idx] = ms
+    proc.terminate(); proc.wait()
+    shutil.rmtree(d)
+    return res
+
+def main():
+    out = sys.argv[sys.argv.index('--out') + 1] if '--out' in sys.argv else os.path.join(HERE, 'out')
+    srcf = sys.argv[sys.argv.index('--sources') + 1] if '--sources' in sys.argv else os.path.join(HERE, 'sources.txt')
+    os.makedirs(out, exist_ok=True)
+    raw = []
+    for url in [l.strip() for l in open(srcf) if l.strip() and not l.startswith('#')]:
+        try:
+            txt = urllib.request.urlopen(url, timeout=60).read().decode('utf-8', 'ignore')
+            u = extract(txt); raw += u
+            print(f'{len(u):6d}  {url}')
+        except Exception as e:
+            print('FAIL', url, e)
+    seen, uniq, unsupported = {}, [], 0
+    for uri in raw:
+        r = parse(uri)
+        if not r: continue
+        key, ob, name = r
+        if key in seen: continue
+        seen[key] = 1
+        if ob is None: unsupported += 1; continue
+        uniq.append((uri, ob))
+    print(f'total {len(raw)}  unique {len(seen)}  testable {len(uniq)}  unsupported {unsupported}')
+    results = {}
+    B = 150
+    for i in range(0, len(uniq), B):
+        batch = [(j, uniq[j][1]) for j in range(i, min(i + B, len(uniq)))]
+        results.update(test_batch(batch, 20000))
+        print(f'tested {min(i+B, len(uniq))}/{len(uniq)}  working so far {len(results)}', flush=True)
+    good = sorted(results.items(), key=lambda x: x[1])
+    lines = []
+    for rank, (j, ms) in enumerate(good, 1):
+        uri = uniq[j][0]
+        proto = uri.split('://')[0]
+        if proto == 'vmess':
+            try:
+                jj = json.loads(b64d(uri[8:].split('#')[0])); jj['ps'] = f'{rank:03d} {proto} {ms}ms'
+                uri = 'vmess://' + base64.b64encode(json.dumps(jj, ensure_ascii=False).encode()).decode()
+            except Exception: pass
+        else:
+            uri = uri.split('#')[0] + '#' + urllib.parse.quote(f'{rank:03d} {proto} {ms}ms')
+        lines.append(uri)
+    allp = '\n'.join(u for u, _ in uniq) + '\n'
+    open(os.path.join(out, 'all.txt'), 'w').write(allp)
+    open(os.path.join(out, 'all_base64.txt'), 'w').write(base64.b64encode(allp.encode()).decode())
+    if len(lines) >= 5:  # keep the previous healthy list if the test itself broke
+        body = '\n'.join(lines) + '\n'
+        open(os.path.join(out, 'healthy.txt'), 'w').write(body)
+        open(os.path.join(out, 'sub.txt'), 'w').write(base64.b64encode(body.encode()).decode())
+    json.dump({'time_utc': time.strftime('%Y-%m-%d %H:%M', time.gmtime()), 'total': len(raw), 'unique': len(seen), 'testable': len(uniq), 'working': len(lines)}, open(os.path.join(out, 'stats.json'), 'w'), indent=1)
+    print(f'WORKING {len(lines)}')
+
+if __name__ == '__main__':
+    main()
