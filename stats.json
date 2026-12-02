@@ -1,7 +1,8 @@
 {
- "time_utc": "2026-12-02 20:20",
+ "time_utc": "2026-12-02 20:56",
  "total": 1352,
  "unique": 978,
  "testable": 941,
- "working": 114
+ "working": 114,
+ "speed_ok": 102
 }
