@@ -175,8 +175,9 @@ def test_batch(items, base_port):
 
 SPEED_URL = 'https://speed.cloudflare.com/__down?bytes=8000000'
 
-def speed_batch(items, base_port):
-    """items: list of (idx, outbound). Download through each, a few at a time. Returns {idx: Mbps}."""
+SPEED_URLS = [SPEED_URL, 'http://cachefly.cachefly.net/10mb.test', 'https://proof.ovh.net/files/10Mb.dat']
+
+def _speed_chunk(items, base_port):
     inb, outb, rules = [], [], []
     for n, (idx, ob) in enumerate(items):
         o = json.loads(json.dumps(ob)); o['tag'] = f'o{idx}'
@@ -185,30 +186,45 @@ def speed_batch(items, base_port):
         rules.append({'type': 'field', 'inboundTag': [f'i{idx}'], 'outboundTag': f'o{idx}'})
     cfg = {'log': {'loglevel': 'none'}, 'inbounds': inb, 'outbounds': outb, 'routing': {'rules': rules}}
     d = tempfile.mkdtemp(); path = os.path.join(d, 'c.json'); json.dump(cfg, open(path, 'w'))
+    if subprocess.run([XRAY, 'run', '-test', '-c', path], capture_output=True).returncode != 0:
+        shutil.rmtree(d)
+        if len(items) == 1: return {}
+        mid = len(items) // 2
+        r = _speed_chunk(items[:mid], base_port); r.update(_speed_chunk(items[mid:], base_port + mid)); return r
     proc = subprocess.Popen([XRAY, 'run', '-c', path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    time.sleep(2)
+    time.sleep(3)
     def one(n_idx):
         n, idx = n_idx
-        r = subprocess.run(['curl', '-s', '-o', '/dev/null', '-w', '%{http_code} %{size_download} %{time_total}', '--max-time', '12', '--socks5-hostname', f'127.0.0.1:{base_port+n}', SPEED_URL], capture_output=True, text=True)
-        try:
-            code, size, t = r.stdout.split(); size, t = float(size), float(t)
-            if size >= 200000 and t > 0:  # need at least 200 KB to judge
-                return idx, round(size * 8 / t / 1e6, 1)
-        except Exception:
-            pass
+        for url in SPEED_URLS:  # fall back if one test server refuses / rate-limits
+            r = subprocess.run(['curl', '-s', '-L', '-o', '/dev/null', '-w', '%{http_code} %{size_download} %{time_total}', '--max-time', '12', '--socks5-hostname', f'127.0.0.1:{base_port+n}', url], capture_output=True, text=True)
+            try:
+                code, size, t = r.stdout.split(); size, t = float(size), float(t)
+                if size >= 200000 and t > 0:
+                    return idx, round(size * 8 / t / 1e6, 1)
+                if code.startswith('2') and size > 0:
+                    return idx, round(size * 8 / t / 1e6, 1) if t > 0 else None
+            except Exception:
+                pass
         return idx, None
     res = {}
-    with concurrent.futures.ThreadPoolExecutor(6) as ex:  # few at a time so runner bandwidth isn't shared too thin
+    with concurrent.futures.ThreadPoolExecutor(6) as ex:
         for idx, mb in ex.map(one, [(n, idx) for n, (idx, _) in enumerate(items)]):
             if mb is not None: res[idx] = mb
     proc.terminate(); proc.wait(); shutil.rmtree(d)
     return res
 
+def speed_batch(items, base_port):
+    """items: list of (idx, outbound). Returns {idx: Mbps}. Runs in chunks of 50 so one bad config can't sink all."""
+    res = {}
+    for k in range(0, len(items), 50):
+        res.update(_speed_chunk(items[k:k+50], base_port + k))
+    return res
+
 def resilience(ob):
-    """0 = REALITY, 1 = TLS over ws/grpc/httpupgrade/xhttp (CDN-style), 2 = other TLS, None = weak (no TLS, plain ss)."""
+    """0 = REALITY, 1 = TLS over ws/grpc/httpupgrade/xhttp (CDN-style), 2 = other TLS, 3 = shadowsocks, None = unencrypted vless/vmess."""
     st = ob.get('streamSettings') or {}
     sec, net = st.get('security'), st.get('network', 'tcp')
-    if ob.get('protocol') == 'shadowsocks': return None
+    if ob.get('protocol') == 'shadowsocks': return 3
     if sec == 'reality': return 0
     if sec == 'tls': return 1 if net in ('ws', 'grpc', 'httpupgrade', 'xhttp', 'http') else 2
     return None
@@ -258,9 +274,9 @@ def main():
         print(f'tested {min(i+B, len(uniq))}/{len(uniq)}  working so far {len(results)}', flush=True)
     by_ping = sorted(results.items(), key=lambda x: x[1])
     # speed-test the resilient ones first, then the fastest-ping rest (capped to keep the run short)
-    res_first = [x for x in by_ping if resilience(uniq[x[0]][1]) is not None][:200]
-    rest = [x for x in by_ping if x not in res_first][:max(0, 300 - len(res_first))]
-    alive = res_first + rest
+    ss_part = [x for x in by_ping if resilience(uniq[x[0]][1]) == 3][:150]
+    other = [x for x in by_ping if resilience(uniq[x[0]][1]) in (0, 1, 2)][:300 - len(ss_part)]
+    alive = ss_part + other
     speeds = {}
     if alive:
         speeds = speed_batch([(j, uniq[j][1]) for j, _ in alive], 40000)
@@ -274,16 +290,19 @@ def main():
         uri = uniq[j][0]; proto = uri.split('://')[0]
         lines.append(tag_uri(uri, f'{rank:03d} {proto} ' + (f'{speeds[j]}Mbps ' if j in speeds else '') + f'{ms}ms'))
     # iran.txt: only filter-resistant protocols, one per server, must have downloaded, top 50
-    names = {0: 'reality', 1: 'cdn-tls', 2: 'tls'}
+    names = {0: 'reality', 1: 'cdn-tls', 2: 'tls', 3: 'ss'}
     cand = [x for x in good if x[0] in speeds and resilience(uniq[x[0]][1]) is not None]
-    cand.sort(key=lambda x: (resilience(uniq[x[0]][1]), -speeds[x[0]]))
-    seen_srv, iran, per = set(), [], {0: 0, 1: 0, 2: 0}
-    cap = {0: 30, 1: 20, 2: 10}  # mix types so one blocked protocol doesn't kill the whole list
-    for j, ms in cand:
-        srv, k = server_of(uniq[j][1]), resilience(uniq[j][1])
-        if srv in seen_srv or per[k] >= cap[k]: continue
-        seen_srv.add(srv); per[k] += 1
-        iran.append((j, ms))
+    cand.sort(key=lambda x: -speeds[x[0]])
+    seen_srv, iran = set(), []
+    def pick(pool, limit):
+        for j, ms in pool:
+            if len(iran) >= limit: return
+            srv = server_of(uniq[j][1])
+            if srv in seen_srv: continue
+            seen_srv.add(srv); iran.append((j, ms))
+    pick([x for x in cand if resilience(uniq[x[0]][1]) == 0], 15)   # reserve: 15 fastest REALITY as backup
+    pick(cand, 50)                                                   # fill the rest with the fastest of anything
+    iran.sort(key=lambda x: -speeds[x[0]])
     iran = iran[:50]
     iran_lines = [tag_uri(uniq[j][0], f'{r:02d} {names[resilience(uniq[j][1])]} {speeds[j]}Mbps {ms}ms') for r, (j, ms) in enumerate(iran, 1)]
     if len(iran_lines) >= 5:
