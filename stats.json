@@ -1,9 +1,9 @@
 {
- "time_utc": "2026-12-02 21:23",
- "total": 2520,
- "unique": 2070,
- "testable": 2033,
- "working": 1114,
- "speed_ok": 292,
- "iran": 42
+ "time_utc": "2026-12-03 07:05",
+ "total": 1818,
+ "unique": 1603,
+ "testable": 1578,
+ "working": 1392,
+ "speed_ok": 0,
+ "iran": 0
 }
