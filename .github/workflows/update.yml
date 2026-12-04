@@ -1,7 +1,7 @@
 name: update-sub
 on:
   schedule:
-    - cron: "30 */4 * * *"
+    - cron: "17 */2 * * *"
   workflow_dispatch:
   push:
     paths: ["clean.py", "sources.txt", ".github/workflows/update.yml"]
