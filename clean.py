@@ -234,6 +234,47 @@ def server_of(ob):
     srv = (st.get('vnext') or st.get('servers') or [{}])[0]
     return str(srv.get('address', '')).lower()
 
+CH_NODES = ['ir%d.node.check-host.net' % i for i in range(1, 9)]
+
+def port_of(ob):
+    st = ob.get('settings', {})
+    srv = (st.get('vnext') or st.get('servers') or [{}])[0]
+    return srv.get('port')
+
+def iran_reach(targets):
+    """TCP-connect each host:port from check-host.net nodes inside Iran.
+    Returns {target: number_of_iran_nodes_that_connected} or None if the API is unusable."""
+    def get(url):
+        req = urllib.request.Request(url, headers={'Accept': 'application/json', 'User-Agent': 'Vpn-sub'})
+        return json.loads(urllib.request.urlopen(req, timeout=30).read().decode())
+    nodes = '&'.join('node=' + n for n in CH_NODES)
+    ids, fails = {}, 0
+    for t in targets:
+        try:
+            ids[t] = get(f'https://check-host.net/check-tcp?host={urllib.parse.quote(t)}&{nodes}')['request_id']
+        except Exception as e:
+            fails += 1
+            if fails >= 10 and not ids: print('check-host unusable:', e); return None
+        time.sleep(0.8)
+    time.sleep(15)
+    res = {}
+    for t, rid in ids.items():
+        ok, r = None, {}
+        for _ in range(3):
+            try:
+                r = get(f'https://check-host.net/check-result/{rid}')
+            except Exception:
+                time.sleep(3); continue
+            if any(v is None for v in r.values()):
+                time.sleep(5); continue
+            ok = sum(1 for v in r.values() if v and isinstance(v[0], dict) and 'time' in v[0])
+            break
+        if ok is None and r:
+            ok = sum(1 for v in r.values() if v and isinstance(v[0], dict) and 'time' in v[0])
+        res[t] = ok or 0
+        time.sleep(0.3)
+    return res
+
 def tag_uri(uri, tag):
     proto = uri.split('://')[0]
     if proto == 'vmess':
@@ -289,23 +330,33 @@ def main():
     for rank, (j, ms) in enumerate(good, 1):
         uri = uniq[j][0]; proto = uri.split('://')[0]
         lines.append(tag_uri(uri, f'{rank:03d} {proto} ' + (f'{speeds[j]}Mbps ' if j in speeds else '') + f'{ms}ms'))
-    # iran.txt: only filter-resistant protocols, one per server, must have downloaded, top 50
+    # iran.txt: filter-resistant protocols, one per server, that check-host nodes INSIDE Iran can reach
     names = {0: 'reality', 1: 'cdn-tls', 2: 'tls', 3: 'ss'}
-    cand = [x for x in good if x[0] in speeds and resilience(uniq[x[0]][1]) is not None]
-    cand.sort(key=lambda x: -speeds[x[0]])
+    pool = [x for x in good if resilience(uniq[x[0]][1]) is not None]
+    pool.sort(key=lambda x: (0, -speeds[x[0]]) if x[0] in speeds else (1, x[1]))
+    tgt_of, targets = {}, []
+    for j, ms in pool:
+        ob = uniq[j][1]; t = f'{server_of(ob)}:{port_of(ob)}'
+        tgt_of[j] = t
+        if t not in targets and len(targets) < 250: targets.append(t)
+    reach = iran_reach(targets)
+    print(f'iran-check: {len(targets)} servers, ' + ('API failed' if reach is None else f'{sum(1 for v in reach.values() if v)} reachable from Iran'), flush=True)
     seen_srv, iran = set(), []
-    def pick(pool, limit):
-        for j, ms in pool:
-            if len(iran) >= limit: return
-            srv = server_of(uniq[j][1])
-            if srv in seen_srv: continue
-            seen_srv.add(srv); iran.append((j, ms))
-    pick([x for x in cand if resilience(uniq[x[0]][1]) == 0], 15)   # reserve: 15 fastest REALITY as backup
-    pick(cand, 50)                                                   # fill the rest with the fastest of anything
-    iran.sort(key=lambda x: -speeds[x[0]])
-    iran = iran[:50]
-    iran_lines = [tag_uri(uniq[j][0], f'{r:02d} {names[resilience(uniq[j][1])]} {speeds[j]}Mbps {ms}ms') for r, (j, ms) in enumerate(iran, 1)]
-    if len(iran_lines) >= 5:
+    if reach is not None:
+        ok = [x for x in pool if reach.get(tgt_of[x[0]], 0) > 0]
+        ok.sort(key=lambda x: (-reach[tgt_of[x[0]]], -speeds.get(x[0], 0), x[1]))
+        for j, ms in ok:
+            if len(iran) >= 50: break
+            t = tgt_of[j]
+            if t in seen_srv: continue
+            seen_srv.add(t); iran.append((j, ms))
+    def label(j, ms):
+        sp = f'{speeds[j]}Mbps ' if j in speeds else ''
+        ir = f'IR{reach.get(tgt_of[j], 0)}/{len(CH_NODES)} ' if reach is not None else ''
+        return f'{names[resilience(uniq[j][1])]} {ir}{sp}{ms}ms'
+    iran_lines = [tag_uri(uniq[j][0], f'{r:02d} ' + label(j, ms)) for r, (j, ms) in enumerate(iran, 1)]
+    iran_reachable = len(iran_lines)
+    if len(iran_lines) >= 1 and reach is not None:
         body = '\n'.join(iran_lines) + '\n'
         open(os.path.join(out, 'iran_plain.txt'), 'w').write(body)
         open(os.path.join(out, 'iran.txt'), 'w').write(base64.b64encode(body.encode()).decode())
@@ -316,7 +367,7 @@ def main():
         body = '\n'.join(lines) + '\n'
         open(os.path.join(out, 'healthy.txt'), 'w').write(body)
         open(os.path.join(out, 'sub.txt'), 'w').write(base64.b64encode(body.encode()).decode())
-    json.dump({'time_utc': time.strftime('%Y-%m-%d %H:%M', time.gmtime()), 'total': len(raw), 'unique': len(seen), 'testable': len(uniq), 'working': len(lines), 'speed_ok': len(speeds), 'iran': len(iran_lines)}, open(os.path.join(out, 'stats.json'), 'w'), indent=1)
+    json.dump({'time_utc': time.strftime('%Y-%m-%d %H:%M', time.gmtime()), 'total': len(raw), 'unique': len(seen), 'testable': len(uniq), 'working': len(lines), 'speed_ok': len(speeds), 'iran': len(iran_lines), 'iran_checked': len(targets), 'iran_api_ok': reach is not None}, open(os.path.join(out, 'stats.json'), 'w'), indent=1)
     print(f'WORKING {len(lines)}')
 
 if __name__ == '__main__':
