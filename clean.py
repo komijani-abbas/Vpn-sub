@@ -330,36 +330,8 @@ def main():
     for rank, (j, ms) in enumerate(good, 1):
         uri = uniq[j][0]; proto = uri.split('://')[0]
         lines.append(tag_uri(uri, f'{rank:03d} {proto} ' + (f'{speeds[j]}Mbps ' if j in speeds else '') + f'{ms}ms'))
-    # iran.txt: filter-resistant protocols, one per server, that check-host nodes INSIDE Iran can reach
-    names = {0: 'reality', 1: 'cdn-tls', 2: 'tls', 3: 'ss'}
-    pool = [x for x in good if resilience(uniq[x[0]][1]) is not None]
-    pool.sort(key=lambda x: (0, -speeds[x[0]]) if x[0] in speeds else (1, x[1]))
-    tgt_of, targets = {}, []
-    for j, ms in pool:
-        ob = uniq[j][1]; t = f'{server_of(ob)}:{port_of(ob)}'
-        tgt_of[j] = t
-        if t not in targets and len(targets) < 250: targets.append(t)
-    reach = iran_reach(targets)
-    print(f'iran-check: {len(targets)} servers, ' + ('API failed' if reach is None else f'{sum(1 for v in reach.values() if v)} reachable from Iran'), flush=True)
-    seen_srv, iran = set(), []
-    if reach is not None:
-        ok = [x for x in pool if reach.get(tgt_of[x[0]], 0) > 0]
-        ok.sort(key=lambda x: (-reach[tgt_of[x[0]]], -speeds.get(x[0], 0), x[1]))
-        for j, ms in ok:
-            if len(iran) >= 50: break
-            t = tgt_of[j]
-            if t in seen_srv: continue
-            seen_srv.add(t); iran.append((j, ms))
-    def label(j, ms):
-        sp = f'{speeds[j]}Mbps ' if j in speeds else ''
-        ir = f'IR{reach.get(tgt_of[j], 0)}/{len(CH_NODES)} ' if reach is not None else ''
-        return f'{names[resilience(uniq[j][1])]} {ir}{sp}{ms}ms'
-    iran_lines = [tag_uri(uniq[j][0], f'{r:02d} ' + label(j, ms)) for r, (j, ms) in enumerate(iran, 1)]
-    iran_reachable = len(iran_lines)
-    if len(iran_lines) >= 1 and reach is not None:
-        body = '\n'.join(iran_lines) + '\n'
-        open(os.path.join(out, 'iran_plain.txt'), 'w').write(body)
-        open(os.path.join(out, 'iran.txt'), 'w').write(base64.b64encode(body.encode()).decode())
+    # iran.txt / iran_plain.txt are NOT written here any more: they are published by the
+    # Raspberry Pi inside Iran (real Xray download test on an Iranian connection), see pi_stats.json.
     allp = '\n'.join(u for u, _ in uniq) + '\n'
     open(os.path.join(out, 'all.txt'), 'w').write(allp)
     open(os.path.join(out, 'all_base64.txt'), 'w').write(base64.b64encode(allp.encode()).decode())
@@ -367,7 +339,7 @@ def main():
         body = '\n'.join(lines) + '\n'
         open(os.path.join(out, 'healthy.txt'), 'w').write(body)
         open(os.path.join(out, 'sub.txt'), 'w').write(base64.b64encode(body.encode()).decode())
-    json.dump({'time_utc': time.strftime('%Y-%m-%d %H:%M', time.gmtime()), 'total': len(raw), 'unique': len(seen), 'testable': len(uniq), 'working': len(lines), 'speed_ok': len(speeds), 'iran': len(iran_lines), 'iran_checked': len(targets), 'iran_api_ok': reach is not None}, open(os.path.join(out, 'stats.json'), 'w'), indent=1)
+    json.dump({'time_utc': time.strftime('%Y-%m-%d %H:%M', time.gmtime()), 'total': len(raw), 'unique': len(seen), 'testable': len(uniq), 'working': len(lines), 'speed_ok': len(speeds)}, open(os.path.join(out, 'stats.json'), 'w'), indent=1)
     print(f'WORKING {len(lines)}')
 
 if __name__ == '__main__':
