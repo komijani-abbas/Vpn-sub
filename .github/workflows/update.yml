@@ -1,7 +1,7 @@
 name: update-sub
 on:
   schedule:
-    - cron: "17 */2 * * *"
+    - cron: "17 */6 * * *"
   workflow_dispatch:
   push:
     paths: ["clean.py", "sources.txt", ".github/workflows/update.yml"]
@@ -11,7 +11,7 @@ concurrency: update-sub
 jobs:
   update:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - name: Install Xray
@@ -21,6 +21,7 @@ jobs:
       - name: Fetch, dedupe, test
         env:
           XRAY: bin/xray
+          TIME_BUDGET_MIN: "50"
         run: python3 clean.py --sources sources.txt --out .
       - name: Commit
         run: |
