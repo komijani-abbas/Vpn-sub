@@ -1,10 +1,10 @@
 {
- "time_utc": "2026-12-07 17:55",
- "total": 1220,
- "unique": 1097,
- "testable": 1096,
- "working": 967,
- "speed_ok": 100,
+ "time_utc": "2026-12-08 05:23",
+ "total": 1526,
+ "unique": 1335,
+ "testable": 1334,
+ "working": 1204,
+ "speed_ok": 199,
  "iran": 50,
  "iran_checked": 250,
  "iran_api_ok": true
