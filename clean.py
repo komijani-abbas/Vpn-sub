@@ -127,6 +127,27 @@ def egress_outbound():
         srv['users'] = [{'user': urllib.parse.unquote(u.username), 'pass': urllib.parse.unquote(u.password or '')}]
     return {'tag': 'egress', 'protocol': 'http', 'settings': {'servers': [srv]}}
 
+def _cfg_ok(items):
+    """xray -test on a socks-in/outbound config for items; True if Xray accepts it."""
+    inb, outb, rules = [], [], []
+    for n, (idx, ob) in enumerate(items):
+        o = json.loads(json.dumps(ob)); o['tag'] = f'o{idx}'
+        outb.append(o)
+        inb.append({'tag': f'i{idx}', 'listen': '127.0.0.1', 'port': 10000 + n, 'protocol': 'socks', 'settings': {'udp': False}})
+        rules.append({'type': 'field', 'inboundTag': [f'i{idx}'], 'outboundTag': f'o{idx}'})
+    d = tempfile.mkdtemp(); path = os.path.join(d, 'c.json')
+    json.dump({'log': {'loglevel': 'none'}, 'inbounds': inb, 'outbounds': outb, 'routing': {'rules': rules}}, open(path, 'w'))
+    ok = subprocess.run([XRAY, 'run', '-test', '-c', path], capture_output=True).returncode == 0
+    shutil.rmtree(d)
+    return ok
+
+def valid_only(items):
+    """Drop configs Xray rejects, using cheap -test bisection (no running), so a batch is run once."""
+    if not items or _cfg_ok(items): return items
+    if len(items) == 1: return []
+    m = len(items) // 2
+    return valid_only(items[:m]) + valid_only(items[m:])
+
 def test_batch(items, base_port):
     """items: list of (idx, outbound). Returns {idx: latency_ms}."""
     inb, outb, rules = [], [], []
@@ -254,16 +275,22 @@ def iran_reach(targets, deadline=None):
         req = urllib.request.Request(url, headers={'Accept': 'application/json', 'User-Agent': 'Vpn-sub'})
         return json.loads(urllib.request.urlopen(req, timeout=30).read().decode())
     nodes = '&'.join('node=' + n for n in CH_NODES)
-    ids, fails = {}, 0
+    ids, fails, streak = {}, 0, 0
     for t in targets:
         if deadline and time.time() > deadline: print('check-host: deadline, submitted', len(ids)); break
-        try:
-            ids[t] = get(f'https://check-host.net/check-tcp?host={urllib.parse.quote(t)}&{nodes}')['request_id']
-        except Exception as e:
-            fails += 1
-            if fails >= 10 and not ids: print('check-host unusable:', e); return None
-            if fails >= 30: print('check-host: too many errors, stopping submissions'); break
-        time.sleep(0.6)
+        for attempt in range(3):
+            try:
+                ids[t] = get(f'https://check-host.net/check-tcp?host={urllib.parse.quote(t)}&{nodes}')['request_id']
+                streak = 0; break
+            except Exception as e:
+                fails += 1; streak += 1; err = e
+                time.sleep(5 * (attempt + 1))   # rate limited: back off
+        if streak >= 12:
+            print('check-host: stopping submissions after repeated errors:', err)
+            if not ids: return None
+            break
+        time.sleep(1.0)
+    print(f'check-host: submitted {len(ids)}/{len(targets)}  errors {fails}')
     if not ids: return None
     time.sleep(15)
     def result(item):
@@ -322,16 +349,25 @@ def main():
     # time budget: the workflow has a hard timeout, so every stage gets a deadline
     BUDGET = float(os.environ.get('TIME_BUDGET_MIN', 32)) * 60
     def at(frac): return T0 + BUDGET * frac
-    # encrypted (Iran-usable) configs first, so a deadline only ever cuts unencrypted ones
-    uniq.sort(key=lambda x: resilience(x[1]) is None)
+    # test order: one encrypted (Iran-usable) config per server first (sources.txt order, validated
+    # lists first), then other configs on the same servers, then unencrypted ones. A deadline
+    # therefore only cuts the least useful part.
+    first_srv, rank = set(), []
+    for k, (u_, ob_) in enumerate(uniq):
+        if resilience(ob_) is None: rank.append(2); continue
+        sv = f'{server_of(ob_)}:{port_of(ob_)}'
+        rank.append(1 if sv in first_srv else 0); first_srv.add(sv)
+    order = sorted(range(len(uniq)), key=lambda k: rank[k])
+    uniq = [uniq[k] for k in order]
+    print(f'encrypted servers {len(first_srv)}')
     results = {}
     B = 300
     n_alive_tested = 0
     for i in range(0, len(uniq), B):
-        if time.time() > at(0.42):
+        if time.time() > at(0.5):
             print(f'alive test: deadline, stopped at {i}/{len(uniq)}'); break
         batch = [(j, uniq[j][1]) for j in range(i, min(i + B, len(uniq)))]
-        results.update(test_batch(batch, 20000))
+        results.update(test_batch(valid_only(batch), 20000))
         n_alive_tested += len(batch)
         print(f'tested {min(i+B, len(uniq))}/{len(uniq)}  working so far {len(results)}', flush=True)
     by_ping = sorted(results.items(), key=lambda x: x[1])
@@ -347,7 +383,7 @@ def main():
     alive = fam['ss'][:250] + fam['reality'][:250] + fam['tls'][:250]
     speeds = {}
     if alive:
-        speeds = speed_batch([(j, uniq[j][1]) for j, _ in alive], 40000, deadline=at(0.62))
+        speeds = speed_batch([(j, uniq[j][1]) for j, _ in alive], 40000, deadline=at(0.66))
         print(f'speed-tested {len(alive)}  downloaded ok {len(speeds)}', flush=True)
     def spd_key(x):
         return (0, -speeds[x[0]]) if x[0] in speeds else (1, x[1])
@@ -369,7 +405,7 @@ def main():
         if t in tmap: continue
         tmap[t] = j; cand_pool.append(t)
         if len(cand_pool) >= CH_MAX: break
-    reach = iran_reach(cand_pool, deadline=at(0.93)) if cand_pool else None
+    reach = iran_reach(cand_pool, deadline=at(0.95)) if cand_pool else None
     n_cand = None
     if reach:
         ok = [(t, n) for t, n in reach.items() if n > 0]
