@@ -1,3 +1,19 @@
-https://raw.githubusercontent.com/0xRadikal/Free-v2ray-Configs/main/verified/configs_base64.txt
-https://raw.githubusercontent.com/Edsel-Rahimi/Ariston/data/gold.txt
-https://raw.githubusercontent.com/paranoideveloper/CoreForge-Collector2/main/subscription_base64.txt
+# Input sources (checked 2026-12-08: each returns configs and was updated within the last day).
+# Already-validated lists first; big Iranian Telegram-channel collectors after.
+# Lines starting with # are ignored; text after a # on a line is ignored too.
+https://raw.githubusercontent.com/0xRadikal/Free-v2ray-Configs/main/verified/configs_base64.txt  # tested collector
+https://raw.githubusercontent.com/paranoideveloper/CoreForge-Collector2/main/subscription_base64.txt  # tested collector
+https://raw.githubusercontent.com/hamedp-71/Sub_Checker_Creator/main/final.txt  # Iranian sub checker output
+https://raw.githubusercontent.com/F0rc3Run/F0rc3Run/main/Best-Results/proxies.txt  # tested best results
+https://raw.githubusercontent.com/mahdibland/ShadowsocksAggregator/master/Eternity.txt  # filtered ss aggregator
+https://raw.githubusercontent.com/ALIILAPRO/v2rayNG-Config/main/sub.txt  # validated configs
+https://raw.githubusercontent.com/barry-far/V2ray-Config/main/All_Configs_Sub.txt  # big Iranian collector (Telegram)
+https://raw.githubusercontent.com/MatinGhanbari/v2ray-configs/main/subscriptions/v2ray/all_sub.txt  # big Iranian collector
+https://raw.githubusercontent.com/MhdiTaheri/V2rayCollector/main/sub/mix  # Iranian Telegram collector
+https://raw.githubusercontent.com/SoliSpirit/v2ray-configs/main/all_configs.txt  # large collector
+https://raw.githubusercontent.com/NiREvil/vless/main/sub/SSTime  # Iranian ss list
+https://raw.githubusercontent.com/V2RayRoot/V2RayConfig/main/Config/vless.txt
+https://raw.githubusercontent.com/V2RayRoot/V2RayConfig/main/Config/shadowsocks.txt
+https://raw.githubusercontent.com/iboxz/free-v2ray-collector/main/main/mix
+https://raw.githubusercontent.com/roosterkid/openproxylist/main/V2RAY_RAW.txt
+# removed 2026-12-08: Edsel-Rahimi/Ariston (repo gone, 404)
