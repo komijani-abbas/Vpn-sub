@@ -1,0 +1,15 @@
+{
+ "time_utc": "2026-12-08 11:30",
+ "tested": 300,
+ "get_ok": 55,
+ "passed": 1,
+ "mix": {
+  "reality": 1
+ },
+ "top_mbps": [
+  0.7
+ ],
+ "download_mb": 9,
+ "minutes": 23.2,
+ "published": false
+}
