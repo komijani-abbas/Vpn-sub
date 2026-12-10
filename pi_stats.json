@@ -1,21 +1,21 @@
 {
- "time_utc": "2026-12-10 08:08",
+ "time_utc": "2026-12-10 14:06",
  "candidates": 337,
  "tested": 337,
- "get_ok": 78,
- "passed": 9,
+ "get_ok": 72,
+ "passed": 7,
  "mix": {
-  "reality": 6,
-  "tls": 3
+  "ss": 2,
+  "reality": 5
  },
  "top_mbps": [
-  4.7,
-  4.7,
-  4.3,
-  3.0,
-  2.7
+  10.0,
+  5.2,
+  4.4,
+  3.4,
+  3.3
  ],
- "download_mb": 26,
- "minutes": 21.9,
+ "download_mb": 24,
+ "minutes": 21.2,
  "published": true
 }
