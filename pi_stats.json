@@ -1,24 +1,23 @@
 {
- "time_utc": "2026-12-11 14:00",
+ "time_utc": "2026-12-11 19:58",
  "candidates": 170,
- "tested": 174,
- "get_ok": 65,
- "passed": 3,
+ "tested": 172,
+ "get_ok": 52,
+ "passed": 2,
  "mix": {
-  "reality": 2,
+  "reality": 1,
   "tls": 1
  },
  "top_mbps": [
-  8.6,
-  3.9,
-  3.4
+  4.1,
+  0.6
  ],
- "download_mb": 16,
- "minutes": 14.5,
- "published": true,
- "kept_retested": 5,
- "kept_passed": 3,
+ "download_mb": 12,
+ "minutes": 13.9,
+ "published": false,
+ "kept_retested": 3,
+ "kept_passed": 2,
  "new_passed": 0,
- "dropped": 2,
+ "dropped": 0,
  "keep_size": 3
 }
