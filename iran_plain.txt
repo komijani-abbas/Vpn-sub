@@ -1,5 +1,4 @@
-vless://08e8f802-15b1-4874-8ed5-724a869a359e@163.128.99.186:443?security=reality&encryption=none&pbk=PoU5h5MDdFiwPAjLSl0CkT4IKS_-UzfiAajXTerGv00&headerType=none&fp=safari&type=tcp&flow=xtls-rprx-vision&sni=www.apple.com&sid=52cec7b7cc6880ad#01%20reality%205.5Mbps%20IR-real
-vless://fbe22815-0718-4eae-816f-e91c67d15b54@185.125.50.21:2053?sni=185.125.50.21&flow=xtls-rprx-vision&fp=firefox&security=tls#02%20tls%203.6Mbps%20IR-real
-vless://fbe22815-0718-4eae-816f-e91c67d15b54@191.217.215.186:2053?encryption=none&flow=xtls-rprx-vision&security=tls&sni=191.217.215.186&fp=chrome&type=tcp&headerType=none#03%20tls%203.2Mbps%20IR-real
-vless://308e77f3-497c-44e9-bdd7-fef91bde53ac@82.148.230.249:443?flow=xtls-rprx-vision&fp=safari&host=www.apple.com&path=%2F&pbk=zn1jAkO7M5Uxt0efmijQMBlhYEdiWbI-q-r98hn39U8&security=reality&sid=ae003b493b7cb759&sni=www.apple.com&type=tcp#04%20reality%201.8Mbps%20IR-real
-vless://f0c9d84f-f740-4652-9ebb-d9dcca00c69f@23.175.24.62:443?flow=xtls-rprx-vision&fp=random&pbk=c5WKO-7R68EgLXpsoa0ShJa0jN8adOSXOiKq7Vrr6xU&security=reality&sid=a63367d06006b716&sni=www.apple.com&type=tcp#05%20reality%201.5Mbps%20IR-real
+vless://fbe22815-0718-4eae-816f-e91c67d15b54@185.125.50.21:2053?sni=185.125.50.21&flow=xtls-rprx-vision&fp=firefox&security=tls#01%20tls%2014.5Mbps%20IR-real
+vless://fbe22815-0718-4eae-816f-e91c67d15b54@191.217.215.186:2053?encryption=none&flow=xtls-rprx-vision&security=tls&sni=191.217.215.186&fp=chrome&type=tcp&headerType=none#02%20tls%2011.3Mbps%20IR-real
+trojan://ca71cf46-cebd-42f1-8c1f-42f60dac6246@sclass-c2.catcat321.com:20003?security=tls&insecure=0&headerType=none&type=tcp&allowInsecure=0&sni=hk.catxstar.com#03%20tls%204.1Mbps%20IR-real
+vless://7d4a8e01-a063-4745-a791-e24233a14a5d@146.235.18.14:47776?flow=xtls-rprx-vision&fp=chrome&pbk=-8GJDHMZABoH7QVKF0nCGx8_C8skEX7px9EHgnjn8wM&security=reality&sid=d819a4be9016&sni=yahoo.com&type=tcp#04%20reality%203.3Mbps%20IR-real
