@@ -1,15 +1,15 @@
 {
- "time_utc": "2026-12-21 05:57",
- "total": 46349,
- "unique": 17691,
- "testable": 17633,
- "alive_tested": 17633,
- "working": 5928,
+ "time_utc": "2026-12-21 15:33",
+ "total": 47032,
+ "unique": 18157,
+ "testable": 18081,
+ "alive_tested": 18081,
+ "working": 6311,
  "in_sub": 2000,
  "speed_tested": 750,
- "speed_ok": 100,
+ "speed_ok": 299,
  "iran_checked": 500,
  "iran_api_ok": true,
- "iran_candidates": 362,
- "minutes": 23.6
+ "iran_candidates": 329,
+ "minutes": 23.7
 }
